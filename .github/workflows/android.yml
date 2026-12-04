@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
     paths:
-      - 'dayline-android-source-part4.b64'
+      - 'dayline-android-source-part*.b64'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +28,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
