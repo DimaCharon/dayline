@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'dayline-android-source-part3.b64'
+      - 'dayline-android-source-part4.b64'
   workflow_dispatch:
 
 permissions:
