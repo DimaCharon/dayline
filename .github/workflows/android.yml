@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'dayline-android-v1.2-07.b64'
+      - 'dayline-android-v12a-21.b64'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
 
       - name: Restore Android project source
         run: |
-          cat dayline-android-v1.2-*.b64 > "$RUNNER_TEMP/dayline-android-v1.2.b64"
+          cat dayline-android-v12a-*.b64 > "$RUNNER_TEMP/dayline-android-v1.2.b64"
           base64 --decode "$RUNNER_TEMP/dayline-android-v1.2.b64" > "$RUNNER_TEMP/dayline-android-v1.2.zip"
           unzip -q -o "$RUNNER_TEMP/dayline-android-v1.2.zip" -d .
           test -f dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetViews.java
