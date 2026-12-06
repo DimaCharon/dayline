@@ -45,6 +45,13 @@ jobs:
           test -f dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetViews.java
           test -f dayline-android-project/app/src/main/assets/index.html
 
+      - name: Inspect widget implementation
+        run: |
+          find dayline-android-project/app/src/main/java/ru/charon/dayline -type f -name '*.java' -print
+          for f in dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/*.java dayline-android-project/app/src/main/java/ru/charon/dayline/MainActivity.java; do
+            if [ -f "$f" ]; then echo "===== $f ====="; cat "$f"; fi
+          done
+
       - name: Build installable debug APK
         working-directory: dayline-android-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
