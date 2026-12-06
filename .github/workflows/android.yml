@@ -45,18 +45,8 @@ jobs:
           test -f dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetViews.java
           test -f dayline-android-project/app/src/main/assets/index.html
 
-      - name: Inspect widget implementation
-        run: |
-          find dayline-android-project/app/src/main/java/ru/charon/dayline -type f -name '*.java' -print
-          for f in dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/*.java dayline-android-project/app/src/main/java/ru/charon/dayline/MainActivity.java; do
-            if [ -f "$f" ]; then echo "===== $f ====="; cat "$f"; fi
-          done
-
-      - name: Inspect compact widget layouts and data model
-        run: |
-          for f in dayline-android-project/app/src/main/res/layout/widget_next_lesson.xml dayline-android-project/app/src/main/res/layout/widget_now_next.xml dayline-android-project/app/src/main/res/xml/widget_next_lesson_info.xml dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetDataStore.java dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/NextLessonWidgetProvider.java dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetTickReceiver.java; do
-            if [ -f "$f" ]; then echo "===== $f ====="; cat "$f"; fi
-          done
+      - name: Apply dynamic 2x1 widget behavior
+        run: python3 scripts/patch_widgets.py
 
       - name: Build installable debug APK
         working-directory: dayline-android-project
