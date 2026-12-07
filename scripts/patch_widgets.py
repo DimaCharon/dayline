@@ -27,3 +27,32 @@ method = """    private static RemoteViews nextLesson(Context c, WidgetDataStore
 
 """
 p.write_text(s[:start] + method + s[end:], encoding="utf-8")
+
+
+# Register the compact widget size in Android's AppWidgetProvider metadata.
+# Samsung's widget picker uses targetCellWidth/targetCellHeight when present.
+import re
+
+xml_root = Path("dayline-android-project/app/src/main/res/xml")
+provider_count = 0
+for xml in xml_root.rglob("*.xml"):
+    raw = xml.read_text(encoding="utf-8")
+    if "<appwidget-provider" not in raw or "widget_next_lesson" not in raw:
+        continue
+    def set_attr(source, name, value):
+        pattern = rf'\\b{name}="[^"]*"'
+        replacement = f'{name}="{value}"'
+        return re.sub(pattern, replacement, source) if re.search(pattern, source) else re.sub(r'(<appwidget-provider\\b)', rf'\\1 {replacement}', source, count=1)
+    raw = set_attr(raw, "minWidth", "110dp")
+    raw = set_attr(raw, "minHeight", "40dp")
+    raw = set_attr(raw, "minResizeWidth", "110dp")
+    raw = set_attr(raw, "minResizeHeight", "40dp")
+    raw = set_attr(raw, "targetCellWidth", "2")
+    raw = set_attr(raw, "targetCellHeight", "1")
+    raw = set_attr(raw, "resizeMode", "horizontal|vertical")
+    xml.write_text(raw, encoding="utf-8")
+    provider_count += 1
+
+if provider_count == 0:
+    raise SystemExit("Could not find AppWidgetProvider XML for widget_next_lesson")
+print(f"Registered compact 2x1 size in {provider_count} widget provider XML file(s)")
