@@ -86,7 +86,7 @@ public final class CompactNextLessonWidgetProvider extends DaylineWidgetProvider
 # Register the new receiver by cloning the existing 'Next lesson' receiver.
 manifest_path = project / "app/src/main/AndroidManifest.xml"
 manifest = manifest_path.read_text(encoding="utf-8")
-receivers = list(re.finditer(r"<receiver\\b[^>]*>[\\s\\S]*?</receiver>", manifest))
+receivers = list(re.finditer(r"<receiver[^>]*>.*?</receiver>", manifest, re.S))
 source_receiver = next((m for m in receivers if "NextLessonWidgetProvider" in m.group(0)), None)
 if source_receiver is None:
     raise SystemExit("Could not locate NextLessonWidgetProvider receiver in AndroidManifest.xml")
