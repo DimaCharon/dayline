@@ -48,20 +48,6 @@ jobs:
       - name: Apply dynamic 2x1 widget behavior
         run: python3 scripts/patch_widgets.py
 
-      - name: Inspect widget source for compact provider
-        run: |
-          echo '===== MANIFEST ====='
-          cat dayline-android-project/app/src/main/AndroidManifest.xml
-          for f in \
-            dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/DaylineWidgetProvider.java \
-            dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/NextLessonWidgetProvider.java \
-            dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetViews.java \
-            dayline-android-project/app/src/main/java/ru/charon/dayline/widgets/WidgetUpdater.java \
-            dayline-android-project/app/src/main/res/layout/widget_next_lesson.xml \
-            dayline-android-project/app/src/main/res/xml/widget_next_lesson_info.xml; do
-            if [ -f "$f" ]; then echo "===== $f ====="; cat "$f"; fi
-          done
-
       - name: Build installable debug APK
         working-directory: dayline-android-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
