@@ -512,8 +512,8 @@ if "activeView==='compact-editor')compactPreviewUpdate()" not in html:
     if marker not in html: raise SystemExit("render completion marker not found")
     html=html.replace(marker,"activeView==='home'?homeView():scheduleView();if(activeView==='compact-editor')compactPreviewUpdate();}",1)
 
-click_anchor="  else if(action==='install')installApp();"
-click_replacement="""  else if(action==='install')installApp();
+click_anchor="else if(action==='install')installApp();"
+click_replacement="""else if(action==='install')installApp();
   else if(action==='compact-save')compactSave();
   else if(action==='compact-reset'){const id=Number($('compactTarget')?$('compactTarget').value:0);if(window.AndroidBridge)AndroidBridge.saveCompactWidgetSettings(id,'{}');setView('compact-editor');showToast('Настройки сброшены');}
   else if(action==='compact-clear-photo'){if(window.AndroidBridge)AndroidBridge.clearCompactWidgetImage(Number($('compactTarget')?$('compactTarget').value:0));const p=$('compactPreview');if(p)p.style.backgroundImage='none';showToast('Фото удалено');}"""
