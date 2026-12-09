@@ -48,6 +48,27 @@ jobs:
       - name: Apply dynamic 2x1 widget behavior
         run: python3 scripts/patch_widgets.py
 
+      - name: Inspect widget editor integration points
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('dayline-android-project/app/src/main')
+          for p in sorted((root/'java/ru/charon/dayline').rglob('*.java')):
+              if any(k in p.name.lower() for k in ('main','activity','widget','bridge')):
+                  print('\\n===== '+str(p)+' =====')
+                  print(p.read_text(errors='replace')[:18000])
+          for rel in ['AndroidManifest.xml','assets/index.html']:
+              p=root/rel
+              if p.exists():
+                  s=p.read_text(errors='replace')
+                  print('\\n===== '+str(p)+' bytes='+str(len(s))+' =====')
+                  if rel.endswith('.html'):
+                      for term in ['widget','settings','Настройки','WebView','addJavascriptInterface']:
+                          i=s.lower().find(term.lower())
+                          if i>=0: print('--- '+term+' ---\\n'+s[max(0,i-1200):i+3500])
+                  else: print(s[:16000])
+          PY
+
       - name: Build installable debug APK
         working-directory: dayline-android-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
