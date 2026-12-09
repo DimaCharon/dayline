@@ -300,6 +300,8 @@ main_activity.write_text(ma, encoding="utf-8")
 
 # Native RemoteViews style application.
 views = widget_views.read_text(encoding="utf-8")
+if "import android.graphics.Bitmap;\\n" not in views:
+    views = views.replace("import android.graphics.Color;\\n", "import android.graphics.Color;\\nimport android.graphics.Bitmap;\\n", 1)
 style_anchor = """        return v;
     }
 
