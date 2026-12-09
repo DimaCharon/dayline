@@ -48,22 +48,6 @@ jobs:
       - name: Apply dynamic 2x1 widget behavior
         run: python3 scripts/patch_widgets.py
 
-      - name: Inspect editor insertion points
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          root=Path('dayline-android-project/app/src/main')
-          for rel in ['java/ru/charon/dayline/widgets/WidgetViews.java','java/ru/charon/dayline/widgets/WidgetUpdater.java','java/ru/charon/dayline/MainActivity.java','assets/index.html']:
-              p=root/rel; s=p.read_text(errors='replace')
-              print('\\n===== '+rel+' LEN='+str(len(s))+' =====')
-              if rel.endswith('index.html'):
-                  print('--- END ---\\n'+s[-22000:])
-                  for term in ['function render','const render','function navigate','const routes','id="settings"','id="page-settings"','function init','addEventListener']:
-                      i=s.find(term)
-                      if i>=0: print('--- '+term+' @'+str(i)+' ---\\n'+s[max(0,i-500):i+2500])
-              else: print(s[:22000])
-          PY
-
       - name: Build installable debug APK
         working-directory: dayline-android-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
