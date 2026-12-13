@@ -48,6 +48,9 @@ jobs:
       - name: Apply dynamic 2x1 widget behavior
         run: python3 scripts/patch_widgets.py
 
+      - name: Apply widget editor and Mistral AI import
+        run: python3 scripts/patch_editor_mistral.py
+
       - name: Build installable debug APK
         working-directory: dayline-android-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
