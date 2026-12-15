@@ -1597,7 +1597,8 @@ def main():
                        ("black", "Roboto Black", "sans-serif-black", False),
                        ("mono", "Моноширинный", "monospace", False),
                        ("serif", "Serif", "serif", False)]
-    available_fonts += download_fonts()
+    # Шрифты Montserrat и JetBrains Mono не скачиваются для ускорения сборки
+    # Используются только системные шрифты Android
 
     # -- styles.xml: WF_<font>_<style> text appearances --------------------
     styles_path = RES / "values/styles.xml"
