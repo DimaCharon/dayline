@@ -727,7 +727,7 @@ __JAVA_ROLES__
     }
 
     private static boolean isBundled(String font) {
-        return __JAVA_IS_BUNDLED__
+        return __JAVA_IS_BUNDLED__;
     }
 
     private static int gravityOf(String gh, String gv) {
@@ -1595,8 +1595,9 @@ def main():
                        ("black", "Roboto Black", "sans-serif-black", False),
                        ("mono", "Моноширинный", "monospace", False),
                        ("serif", "Serif", "serif", False)]
-    # Шрифты Montserrat и JetBrains Mono не скачиваются для ускорения сборки
-    # Используются только системные шрифты Android
+    # Шрифты Montserrat и JetBrains Mono скачиваются с реальными начертаниями
+    # (bundled fonts: res/font для виджетов + assets/fonts для предпросмотра)
+    available_fonts += download_fonts()
 
     # -- styles.xml: WF_<font>_<style> text appearances --------------------
     styles_path = RES / "values/styles.xml"
