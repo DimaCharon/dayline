@@ -540,9 +540,8 @@ def java_style_res(available_fonts) -> str:
 def java_is_bundled(available_fonts) -> str:
     ids = [f[0] for f in available_fonts if f[3]]
     if not ids:
-        return "return false;"
-    return " || ".join(f'"{i}".equals(font)' for i in ids) + ";"
-
+        return "false"
+    return " || ".join(f'"{i}".equals(font)' for i in ids)
 def java_role_style() -> str:
     lines = []
     for type_key, roles in ROLE_STYLE.items():
