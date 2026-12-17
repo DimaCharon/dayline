@@ -1097,6 +1097,9 @@ EDITOR_CSS = """
 .mobile-nav .nav-btn svg{width:18px;height:18px}
 .app-shell{padding-bottom:88px!important}
 .toast{bottom:88px}
+/* иконки в строках расписания и в логотипе: без этих правил SVG рисуются сплошной чёрной заливкой */
+.schedule-meta svg{width:12px;height:12px;stroke:#9aa596;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.brand-mark svg{stroke:#f5f7f2;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 """
 
 EDITOR_JS = r"""
@@ -1792,13 +1795,33 @@ def main():
     # -- version bump ------------------------------------------------------
     gradle_path = PROJECT / "app/build.gradle.kts"
     gradle = gradle_path.read_text(encoding="utf-8")
-    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 4", "versionCode")
-    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.3.1"', "versionName")
+    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 5", "versionCode")
+    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.3.2"', "versionName")
     gradle_path.write_text(gradle, encoding="utf-8")
+
+    # -- WidgetViews.java: «+ ещё 5 урока» -> правильное склонение ----------------
+    wviews = WIDGETS / "WidgetViews.java"
+    wv = wviews.read_text(encoding="utf-8")
+    wv = replace_once(
+        wv,
+        '(s.count - 4) + " урока"',
+        '(s.count - 4) + " " + pluralLessons(s.count - 4)',
+        "WidgetViews plural",
+    )
+    wviews.write_text(wv, encoding="utf-8")
+    print("  java: WidgetViews plural fixed")
 
     # -- Web UI ------------------------------------------------------------
     html_path = ASSETS / "index.html"
     html = html_path.read_text(encoding="utf-8")
+
+    # грамматика сводки: «5 промежутка» -> «5 промежутков» и т.п.
+    html = replace_once(
+        html,
+        "`${Math.max(0,s.count-1)} промежутка между уроками`",
+        "`${Math.max(0,s.count-1)} ${plural(Math.max(0,s.count-1),'промежуток','промежутка','промежутков')} между уроками`",
+        "gaps plural",
+    )
 
     # v1.3 добавил в приложение редактор виджетов и ИИ-импорт, им нужна навигация:
     # старый режим «только редактор уроков» прятал и сайдбар, и мобильное меню.
@@ -1807,6 +1830,13 @@ def main():
         ".sidebar,.mobile-nav{display:none!important}",
         ".sidebar{display:none!important}",
         "nav re-enable",
+    )
+    # и он же прятал блоки-виджеты на главной и переключатель «Доступные виджеты»
+    html = replace_once(
+        html,
+        ".widget-grid,.widget-picker-grid{display:none!important}\n",
+        "",
+        "home widgets re-enable",
     )
 
     html = replace_once(html, "</head>", "<style>" + EDITOR_CSS + "\n</style>\n</head>", "index.html css")
