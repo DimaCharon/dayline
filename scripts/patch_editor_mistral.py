@@ -1091,6 +1091,12 @@ EDITOR_CSS = """
 .ai-lesson:last-child{border-bottom:0}
 .ai-lesson b{color:#343a35}
 @media(max-width:600px){.we-fields{grid-template-columns:1fr}.we-grid{grid-template-columns:1fr}.ai-grid{grid-template-columns:1fr}}
+/* нижнее меню навигации видно на любой ширине — из него открываются «Виджеты» и редактор */
+.mobile-nav{position:fixed;z-index:20;display:grid!important;grid-template-columns:repeat(5,1fr);left:0;right:0;bottom:0;padding:7px 8px max(8px,env(safe-area-inset-bottom));background:rgba(250,251,248,.95);border-top:1px solid var(--line);backdrop-filter:blur(18px)}
+.mobile-nav .nav-btn{display:flex!important;flex-direction:column;gap:4px;align-items:center;justify-content:center;padding:7px 2px;border-radius:11px;font-size:8px}
+.mobile-nav .nav-btn svg{width:18px;height:18px}
+.app-shell{padding-bottom:88px!important}
+.toast{bottom:88px}
 """
 
 EDITOR_JS = r"""
@@ -1786,15 +1792,24 @@ def main():
     # -- version bump ------------------------------------------------------
     gradle_path = PROJECT / "app/build.gradle.kts"
     gradle = gradle_path.read_text(encoding="utf-8")
-    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 3", "versionCode")
-    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.3.0"', "versionName")
+    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 4", "versionCode")
+    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.3.1"', "versionName")
     gradle_path.write_text(gradle, encoding="utf-8")
 
     # -- Web UI ------------------------------------------------------------
     html_path = ASSETS / "index.html"
     html = html_path.read_text(encoding="utf-8")
 
-    html = replace_once(html, "</head>", EDITOR_CSS + "\n</head>", "index.html css")
+    # v1.3 добавил в приложение редактор виджетов и ИИ-импорт, им нужна навигация:
+    # старый режим «только редактор уроков» прятал и сайдбар, и мобильное меню.
+    html = replace_once(
+        html,
+        ".sidebar,.mobile-nav{display:none!important}",
+        ".sidebar{display:none!important}",
+        "nav re-enable",
+    )
+
+    html = replace_once(html, "</head>", "<style>" + EDITOR_CSS + "\n</style>\n</head>", "index.html css")
 
     js_block = (
         EDITOR_JS
