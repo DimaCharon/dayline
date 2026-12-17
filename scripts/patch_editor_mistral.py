@@ -888,6 +888,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /**
  * Reads a schedule photo with the Mistral vision API (chat completions).
@@ -895,15 +896,23 @@ import java.nio.charset.StandardCharsets;
  */
 public final class MistralClient {
     private static final String ENDPOINT = "https://api.mistral.ai/v1/chat/completions";
-    private static final String DEFAULT_MODEL = "pixtral-large-latest";
+    private static final String MODELS_ENDPOINT = "https://api.mistral.ai/v1/models";
+    private static final String DEFAULT_MODEL = "mistral-medium-latest";
+    /** Модели, которые умеют читать изображения (vision). */
+    private static final Pattern VISION = Pattern.compile(
+            "^(mistral-(large|medium|small)|pixtral|ministral-(3b|8b|14b)|magistral|"
+                    + "glm-5[.-]4|glm-5[.-]3-flash|deepseek-v4|voxtral)", Pattern.CASE_INSENSITIVE);
     private static final String PROMPT =
-            "Ты — точный парсер бумажного расписания уроков. На фото — расписание занятий: один день или вся неделя. "
+            "Ты — точный парсер фотографий школьного расписания уроков. На фото — расписание занятий (один день или вся неделя), возможно рукописное. "
             + "Верни ТОЛЬКО JSON без markdown и пояснений, строго по схеме. "
-            + "Если один день: {\"scope\":\"day\",\"lessons\":[{\"name\":\"Математика\",\"start\":\"08:30\",\"end\":\"09:15\",\"room\":\"12\",\"teacher\":\"\"}]}. "
-            + "Если неделя: {\"scope\":\"week\",\"days\":[[...понедельник...],[...вторник...],[...среда...],[...четверг...],[...пятница...],[...суббота...],[...воскресенье...]]}, "
+            + "Если на фото один день: {\"scope\":\"day\",\"lessons\":[{\"name\":\"Алгебра\",\"start\":\"08:30\",\"end\":\"09:15\",\"room\":\"12\",\"teacher\":\"\"}]}. "
+            + "Если на фото вся неделя: {\"scope\":\"week\",\"days\":[[...понедельник...],[...вторник...],[...среда...],[...четверг...],[...пятница...],[...суббота...],[...воскресенье...]]}, "
             + "где каждый элемент days — массив уроков этого дня (пустой массив, если уроков нет). "
-            + "Правила: время в 24-часовом формате HH:MM; end строго позже start; room и teacher — только если видно, иначе пустая строка; "
-            + "не выдумывай уроки; неразборчивые строки пропускай; названия предметов — как на фото; порядок уроков по возрастанию времени.";
+            + "Если на фото нет расписания уроков: {\"scope\":\"none\"}. "
+            + "Правила: время строго в 24-часовом формате HH:MM (например 08:30, 13:45); end строго позже start; "
+            + "room (кабинет) и teacher (учитель) — только если реально видно на фото, иначе пустая строка; "
+            + "не выдумывай уроки и не угадывай; неразборчивые строки пропускай; названия предметов — как на фото, без переводов; "
+            + "уроки перечисляй по возрастанию времени начала.";
 
     private MistralClient() {}
 
@@ -935,9 +944,19 @@ public final class MistralClient {
         if (apiKey.isEmpty()) return fail("Нужен API-ключ Mistral (platform.mistral.ai → API Keys).");
         if (imageBase64.isEmpty()) return fail("Фото не получено.");
 
+        String data = imageBase64.trim();
+        if (data.startsWith("data:")) {
+            int comma = data.indexOf(',');
+            if (comma > 0) data = data.substring(comma + 1);
+        }
+        data = data.replaceAll("\\s+", "");
+        String mime = "image/jpeg";
+        String head = data.length() >= 8 ? data.substring(0, 8) : data;
+        if (head.startsWith("iVBORw0K")) mime = "image/png";
+        else if (head.startsWith("UklGR")) mime = "image/webp";
         JSONObject imagePart = new JSONObject();
         imagePart.put("type", "image_url");
-        imagePart.put("image_url", "data:image/jpeg;base64," + imageBase64);
+        imagePart.put("image_url", "data:" + mime + ";base64," + data);
         JSONObject textPart = new JSONObject();
         textPart.put("type", "text");
         textPart.put("text", PROMPT);
@@ -952,7 +971,7 @@ public final class MistralClient {
         JSONObject body = new JSONObject();
         body.put("model", model);
         body.put("temperature", 0.1);
-        body.put("max_tokens", 4096);
+        body.put("max_tokens", 8192);
         body.put("messages", messages);
 
         HttpURLConnection connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
@@ -996,6 +1015,73 @@ public final class MistralClient {
         } finally {
             connection.disconnect();
         }
+    }
+
+    /** Список моделей, доступных ключу: GET /v1/models -> window.__daylineModelsCb. */
+    public static void listModels(Activity activity, WebView webView, String apiKey) {
+        final String key = apiKey == null ? "" : apiKey.trim();
+        new Thread(() -> {
+            JSONObject result = new JSONObject();
+            try {
+                if (key.isEmpty()) {
+                    result.put("ok", false);
+                    result.put("error", "Введи API-ключ Mistral — и приложение подтянет все модели твоего ключа.");
+                } else {
+                    HttpURLConnection connection = (HttpURLConnection) new URL(MODELS_ENDPOINT).openConnection();
+                    try {
+                        connection.setConnectTimeout(20000);
+                        connection.setReadTimeout(45000);
+                        connection.setRequestMethod("GET");
+                        connection.setRequestProperty("Authorization", "Bearer " + key);
+                        connection.setRequestProperty("Accept", "application/json");
+                        int code = connection.getResponseCode();
+                        String raw = readAll(code >= 400 ? connection.getErrorStream() : connection.getInputStream());
+                        if (code != 200) {
+                            result.put("ok", false);
+                            result.put("error", "Mistral HTTP " + code + ": " + apiMessage(raw));
+                        } else {
+                            JSONObject parsed = new JSONObject(raw);
+                            JSONArray data = parsed.optJSONArray("data");
+                            JSONArray models = new JSONArray();
+                            if (data != null) {
+                                for (int i = 0; i < data.length(); i++) {
+                                    JSONObject m = data.optJSONObject(i);
+                                    if (m == null) continue;
+                                    String id = m.optString("id", "").trim();
+                                    if (id.isEmpty()) continue;
+                                    JSONObject item = new JSONObject();
+                                    item.put("id", id);
+                                    item.put("vision", isVision(m));
+                                    models.put(item);
+                                }
+                            }
+                            result.put("ok", true);
+                            result.put("models", models);
+                        }
+                    } finally {
+                        connection.disconnect();
+                    }
+                }
+            } catch (Exception e) {
+                try {
+                    result.put("ok", false);
+                    result.put("error", humanError(e));
+                } catch (Exception ignored) { }
+            }
+            final String js = "window.__daylineModelsCb&&window.__daylineModelsCb("
+                    + result.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + ");";
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            });
+        }, "dayline-mistral-models").start();
+    }
+
+    /** Умеет ли модель читать изображения: сначала capabilities из API, потом эвристика по id. */
+    private static boolean isVision(JSONObject model) {
+        JSONObject caps = model.optJSONObject("capabilities");
+        if (caps != null && caps.has("vision")) return caps.optBoolean("vision");
+        return VISION.matcher(model.optString("id", "")).find();
     }
 
     private static JSONObject fail(String message) throws Exception {
@@ -1332,14 +1418,89 @@ function wePhotoUpload(file){
 
 /* ----- Mistral AI: photo of the schedule -> lessons ----- */
 let __aiBusy=false;
+const AI_STATIC_MODELS=[
+  {id:'mistral-medium-latest',label:'Mistral Medium 3.5 — рекомендую',vision:true},
+  {id:'mistral-large-4-0',label:'Mistral Large 4 — флагман',vision:true},
+  {id:'mistral-large-2512',label:'Mistral Large 3',vision:true},
+  {id:'mistral-small-2603',label:'Mistral Small 4 — быстрый',vision:true},
+  {id:'mistral-small-latest',label:'Mistral Small · latest',vision:true},
+  {id:'mistral-small-2506',label:'Mistral Small 3.2',vision:true},
+  {id:'ministral-14b-2512',label:'Ministral 3 14B',vision:true},
+  {id:'ministral-14b-latest',label:'Ministral 3 14B · latest',vision:true},
+  {id:'ministral-8b-2512',label:'Ministral 3 8B',vision:true},
+  {id:'ministral-8b-latest',label:'Ministral 3 8B · latest',vision:true},
+  {id:'ministral-3b-2512',label:'Ministral 3 3B',vision:true},
+  {id:'ministral-3b-latest',label:'Ministral 3 3B · latest',vision:true},
+  {id:'codestral-latest',label:'Codestral — только код',vision:false},
+  {id:'codestral-2508',label:'Codestral 25.08 — только код',vision:false}
+];
+function aiIsVision(id){return /^(mistral-(large|medium|small)|pixtral|ministral-(3b|8b|14b)|magistral|glm-5[.-]4|glm-5[.-]3-flash|deepseek-v4|voxtral)/i.test(String(id||''));}
+function aiFirstVision(){
+  const dyn=(window.__aiModels||[]).filter(m=>m&&m.id&&m.vision);
+  if(dyn.length)return dyn[0].id;
+  const st=AI_STATIC_MODELS.filter(m=>m.vision);
+  return st.length?st[0].id:'mistral-medium-latest';
+}
+function aiGetKey(){
+  try{if(window.AndroidBridge){const k=AndroidBridge.getMistralKey();if(k)return k;}}catch(e){}
+  try{return localStorage.getItem('dayline.mistral.key')||'';}catch(e){return '';}
+}
+function aiGetModel(){
+  try{if(window.AndroidBridge){const m=AndroidBridge.getMistralModel();if(m)return m;}}catch(e){}
+  try{return localStorage.getItem('dayline.mistral.model')||'';}catch(e){return '';}
+}
+function aiSaveKey(key){
+  try{localStorage.setItem('dayline.mistral.key',key);}catch(e){}
+  try{if(window.AndroidBridge)AndroidBridge.saveMistralKey(key);}catch(e){}
+}
+function aiSaveModel(model){
+  try{localStorage.setItem('dayline.mistral.model',model);}catch(e){}
+  try{if(window.AndroidBridge)AndroidBridge.saveMistralModel(model);}catch(e){}
+}
+function aiModelOptionHTML(m,selected){
+  return '<option value="'+esc(m.id)+'" '+(m.id===selected?'selected':'')+'>'+esc(m.label||m.id)+(m.vision?'':' · не видит фото')+'</option>';
+}
+function aiModelSelectHTML(selected){
+  const groups=[
+    {name:'Смотрят фото · рекомендуемые',list:AI_STATIC_MODELS.filter(m=>m.vision&&/medium|large|small-2603/.test(m.id))},
+    {name:'Смотрят фото · Ministral',list:AI_STATIC_MODELS.filter(m=>m.vision&&/ministral/.test(m.id))},
+    {name:'Смотрят фото · остальные',list:AI_STATIC_MODELS.filter(m=>m.vision&&!/medium|large|small-2603|ministral/.test(m.id))},
+    {name:'Только текст (не для фото)',list:AI_STATIC_MODELS.filter(m=>!m.vision)}
+  ];
+  return groups.filter(g=>g.list.length).map(g=>'<optgroup label="'+g.name+'">'+g.list.map(m=>aiModelOptionHTML(m,selected)).join('')+'</optgroup>').join('');
+}
+function aiRefreshModels(){
+  const key=($('aiKey')?$('aiKey').value:aiGetKey()).trim();
+  if(!key){aiStatus('Введи API-ключ — и приложение подтянет все модели твоего ключа с api.mistral.ai/v1/models.',true);return;}
+  try{localStorage.setItem('dayline.mistral.key',key);}catch(e){}
+  try{if(window.AndroidBridge)AndroidBridge.saveMistralKey(key);}catch(e){}
+  if(!window.AndroidBridge){aiStatus('Список моделей обновится в приложении DAYLINE.',true);return;}
+  aiStatus('Загружаю список моделей твоего ключа…');
+  try{AndroidBridge.listMistralModels(key);}catch(e){aiStatus('Не удалось запросить список: '+e,true);}
+}
+window.__daylineModelsCb=function(res){
+  const sel=$('aiModel');if(!sel)return;
+  if(!res||!res.ok){aiStatus('Не получил список моделей: '+String(res&&res.error||'ошибка')+'. Работает базовый список.',true);return;}
+  const models=(res.models||[]).filter(m=>m&&m.id);
+  if(!models.length){aiStatus('Mistral вернул пустой список моделей. Работает базовый список.',true);return;}
+  window.__aiModels=models;
+  const cur=sel.value;
+  const vision=models.filter(m=>m.vision),text=models.filter(m=>!m.vision);
+  let opts='<optgroup label="Смотрят фото">'+vision.map(m=>aiModelOptionHTML(m,cur)).join('')+'</optgroup>';
+  if(text.length)opts+='<optgroup label="Только текст">'+text.map(m=>aiModelOptionHTML(m,cur)).join('')+'</optgroup>';
+  sel.innerHTML=opts;
+  if(cur&&!models.some(m=>m.id===cur))sel.insertAdjacentHTML('afterbegin','<option value="'+esc(cur)+'" selected>'+esc(cur)+' (сохранённая)</option>');
+  if(!aiIsVision(sel.value)){const v=models.find(m=>m.vision);if(v)sel.value=v.id;}
+  aiStatus('Готово: у твоего ключа '+models.length+' '+plural(models.length,'модель','модели','моделей')+'. Модели без пометки «не видит фото» читают расписание.');
+};
 function aiStatus(msg,isErr){
   const el=$('aiStatus');if(!el)return;
   el.textContent=msg;el.className='ai-status'+(isErr?' err':'');
 }
 function aiOpen(){
   if(!window.AndroidBridge){showToast('ИИ-импорт доступен в приложении DAYLINE');return;}
-  const key=(function(){try{return localStorage.getItem('dayline.mistral.key')||'';}catch(e){return '';}})();
-  const model=(function(){try{return localStorage.getItem('dayline.mistral.model')||'pixtral-large-latest';}catch(e){return 'pixtral-large-latest';}})();
+  const key=aiGetKey();
+  const model=aiGetModel()||'mistral-medium-latest';
   __aiBusy=false;
   $('modalRoot').innerHTML=
     '<div class="modal-backdrop" data-action="backdrop-close"><section class="modal" role="dialog" aria-modal="true">'+
@@ -1349,13 +1510,11 @@ function aiOpen(){
     '<div class="ai-grid">'+
     '<div class="field-group ai-full"><label class="field-label" for="aiKey">API-КЛЮЧ MISTRAL</label>'+
       '<input class="field" id="aiKey" type="password" autocomplete="off" placeholder="Ключ с platform.mistral.ai → API Keys" value="'+esc(key)+'">'+
-      '<p class="note-rule">Ключ хранится только на этом устройстве и уходит только в официальный API Mistral.</p></div>'+
-    '<div class="field-group"><label class="field-label" for="aiModel">МОДЕЛЬ</label>'+
-      '<select class="field" id="aiModel">'+
-      '<option value="pixtral-large-latest" '+(model==='pixtral-large-latest'?'selected':'')+'>Pixtral Large (точно)</option>'+
-      '<option value="mistral-small-latest" '+(model==='mistral-small-latest'?'selected':'')+'>Mistral Small (быстро)</option>'+
-      '<option value="pixtral-12b-latest" '+(model==='pixtral-12b-latest'?'selected':'')+'>Pixtral 12B</option>'+
-      '</select></div>'+
+      '<p class="note-rule">Ключ сохраняется в приложении (на этом устройстве) и уходит только в официальный API Mistral.</p></div>'+
+    '<div class="field-group ai-full"><label class="field-label" for="aiModel">МОДЕЛЬ · подключены все модели Mistral</label>'+
+      '<select class="field" id="aiModel">'+aiModelSelectHTML(model)+'</select>'+
+      '<p class="note-rule">У каждой модели есть пометка: читает ли она фото. Расписание распознают модели с фото, остальные — нет.</p>'+
+      '<div class="we-actions" style="margin-top:9px"><button class="btn small" type="button" data-action="ai-models">Обновить список моделей</button></div></div>'+
     '<div class="field-group"><label class="field-label" for="aiTarget">КУДА ЗАПИСАТЬ</label>'+
       '<select class="field" id="aiTarget">'+
       '<option value="day">'+DAYS[dayIndex(selectedDate)].name+' · '+dateHuman(selectedDate,{day:'numeric',month:'long'})+'</option>'+
@@ -1363,11 +1522,12 @@ function aiOpen(){
     '<div class="field-group ai-full"><label class="field-label" for="aiFile">ФОТО РАСПИСАНИЯ</label>'+
       '<input class="field" id="aiFile" type="file" accept="image/*"></div>'+
     '</div>'+
-    '<div class="ai-status" id="aiStatus">Пришли фото расписания — модель распознает уроки, время и кабинеты.</div>'+
+    '<div class="ai-status" id="aiStatus">'+(key?'Ключ на месте. Пришли фото — модель, которая видит фото, распознает уроки, время и кабинеты.':'Введи ключ один раз — приложение его сохранит.')+'</div>'+
     '<div class="modal-actions"><span></span><div class="modal-actions-right">'+
       '<button class="btn small" type="button" data-action="close-modal">Отмена</button>'+
       '<button class="btn primary small" type="button" data-action="ai-analyze">Проанализировать фото</button>'+
     '</div></div></section></div>';
+  if(key&&window.AndroidBridge)aiRefreshModels();
 }
 function aiAnalyze(){
   if(__aiBusy)return;
@@ -1375,9 +1535,15 @@ function aiAnalyze(){
   if(!key){aiStatus('Нужен API-ключ Mistral. Создай его на platform.mistral.ai → API Keys.',true);return;}
   const file=$('aiFile')&&$('aiFile').files[0];
   if(!file){aiStatus('Сначала выбери фото расписания.',true);return;}
-  try{localStorage.setItem('dayline.mistral.key',key);}catch(e){}
-  const model=$('aiModel')?$('aiModel').value:'pixtral-large-latest';
-  try{localStorage.setItem('dayline.mistral.model',model);}catch(e){}
+  aiSaveKey(key);
+  let model=$('aiModel')?$('aiModel').value:'mistral-medium-latest';
+  if(!aiIsVision(model)){
+    const chosen=model;
+    model=aiFirstVision();
+    const sel=$('aiModel');if(sel)sel.value=model;
+    aiStatus('Модель «'+chosen+'» не видит фото — использую «'+model+'».',false);
+  }
+  aiSaveModel(model);
   window.__aiTarget=$('aiTarget')?$('aiTarget').value:'day';
   __aiBusy=true;
   aiStatus('Готовлю фото…');
@@ -1385,12 +1551,13 @@ function aiAnalyze(){
   reader.onload=()=>{
     const img=new Image();
     img.onload=()=>{
-      const max=1600,s=Math.min(1,max/Math.max(img.width,img.height));
+      const max=1540,s=Math.min(1,max/Math.max(img.width,img.height));
       const w=Math.max(1,Math.round(img.width*s)),h=Math.max(1,Math.round(img.height*s));
       const cv=document.createElement('canvas');cv.width=w;cv.height=h;
       cv.getContext('2d').drawImage(img,0,0,w,h);
-      const b64=cv.toDataURL('image/jpeg',0.85).split(',')[1];
-      aiStatus('Мистраль анализирует фото… обычно 10–40 секунд.');
+      let b64=cv.toDataURL('image/jpeg',0.85).split(',')[1];
+      if(b64.length>4500000)b64=cv.toDataURL('image/jpeg',0.7).split(',')[1];
+      aiStatus('Mistral анализирует фото… обычно 10–40 секунд.');
       try{AndroidBridge.analyzeSchedulePhoto(key,model,b64);}
       catch(e){__aiBusy=false;aiStatus('Не удалось запустить анализ: '+e,true);}
     };
@@ -1425,6 +1592,7 @@ function aiParseContent(txt){
     if(a>=0&&b>a)obj=JSON.parse(clean.slice(a,b+1));
   }
   if(!obj)throw new Error('модель вернула не JSON');
+  if(obj.scope==='none')throw new Error('на фото не нашлось расписания уроков — сфотографируй чётче и ближе');
   if(obj.scope==='week'&&Array.isArray(obj.days)){
     const days=[];
     for(let i=0;i<7;i++){
@@ -1487,7 +1655,14 @@ function aiApply(){
 }
 window.__daylineMistralCb=function(res){
   if(!res){__aiBusy=false;aiStatus('Пустой ответ от приложения.',true);return;}
-  if(!res.ok){__aiBusy=false;aiStatus(String(res.error||'Неизвестная ошибка'),true);return;}
+  if(!res.ok){
+    __aiBusy=false;
+    let msg=String(res.error||'Неизвестная ошибка');
+    if(msg.indexOf('404')>=0)msg+=' · Модель недоступна — открой список моделей и выбери другую.';
+    else if(msg.indexOf('429')>=0)msg+=' · Слишком много запросов — подожди минуту и попробуй снова.';
+    else if(msg.indexOf('401')>=0||msg.indexOf('403')>=0)msg+=' · Похоже, ключ неверный — проверь его на platform.mistral.ai.';
+    aiStatus(msg,true);return;
+  }
   try{
     const parsed=aiParse(res.content);
     window.__aiParsed=parsed;
@@ -1511,9 +1686,11 @@ document.addEventListener('click',function(e){
     render();showToast('Настройки сброшены к макету');
   }
   else if(action==='ai-import')aiOpen();
+  else if(action==='ai-models')aiRefreshModels();
   else if(action==='ai-analyze')aiAnalyze();
   else if(action==='ai-apply')aiApply();
   else if(action==='ai-back')aiOpen();
+  else if(action==='quote-next'){const kind=act.dataset.kind||'before';__quoteShift[kind]=(__quoteShift[kind]||0)+1;render();}
   else if(action==='we-photo-clear'){
     if(window.AndroidBridge)AndroidBridge.clearWidgetImage(__we.type,__we.id);
     __we.photo='';wePreviewUpdate();showToast('Фото убрано');
@@ -1571,9 +1748,86 @@ function widgetEditorView(){
 AI_CARD = (
     '<section class="panel setting-card"><div class="setting-title">🤖 ИИ-импорт расписания · Mistral AI</div>'
     '<p class="setting-copy">Сфотографируй расписание — Мистраль прочитает фото и сама заполнит уроки: предметы, время, кабинеты. '
-    'Нужен API-ключ Mistral (хранится только на устройстве).</p>'
+    'Подключены все модели Mistral: у каждой видно, читает ли она фото, а кнопка «Обновить список» подтягивает модели твоего ключа. '
+    'API-ключ сохраняется в приложении.</p>'
     '<div class="setting-actions"><button class="btn primary" data-action="ai-import">Загрузить фото расписания</button></div></section>'
 )
+
+QUOTES_JS = r"""
+/* ----- Мотивационные цитаты: до и после уроков ----- */
+const QUOTES_BEFORE=[
+  {t:'Успех — это сумма маленьких усилий, которые повторяются день за днём.',a:'Роберт Кольер'},
+  {t:'Гений — это один процент вдохновения и девяносто девять процентов пота.',a:'Томас Эдисон'},
+  {t:'Талант без работы — просто талантливое оправдание.',a:''},
+  {t:'Каждый разобранный сегодня пример — минус одна паника на контрольной.',a:''},
+  {t:'Дисциплина — делать работу даже тогда, когда настроение ушло.',a:''},
+  {t:'Мечта без действий — будильник, который ты всё время выключаешь.',a:''},
+  {t:'Через час ты пожалеешь, что не начал именно этот час. Начни сейчас.',a:''},
+  {t:'Мозг качается как мышцы: трудно сегодня — сильно завтра.',a:''},
+  {t:'Никто не сделает за тебя. И это отличная новость: всё решаешь ты.',a:''},
+  {t:'Сложный урок сегодня — лёгкий экзамен завтра.',a:''},
+  {t:'Начни некрасиво. Начни страшно. Просто начни — остальное приложится.',a:''},
+  {t:'Пахать — не значит выживать. Это значит строить себя.',a:''},
+  {t:'Один шаг сейчас стоит десяти обещаний «с понедельника».',a:''},
+  {t:'Работа побеждает всё, когда всё остальное уже устало.',a:''},
+  {t:'Твои результаты — это календарь твоих привычек.',a:''},
+  {t:'Быстрых путей нет. Есть путь, и на нём надо идти.',a:''},
+  {t:'Успех любит тех, кто в это время ещё работает.',a:''},
+  {t:'Маленький прогресс каждый день — огромный прогресс через год.',a:''},
+  {t:'Лень — привычка отдыхать до работы. Поменяй порядок.',a:''},
+  {t:'Сделай то, что должен, — и получишь то, что хочешь.',a:''}
+];
+const QUOTES_AFTER=[
+  {t:'Уроки сделаны — это не финиш, это трамплин.',a:''},
+  {t:'Чемпионы тренируются после того, как все ушли домой.',a:''},
+  {t:'Один час вечером делает завтрашнее утро заметно легче.',a:''},
+  {t:'Сегодня ты сделал больше, чем вчера? Ты уже обогнал вчерашнего себя.',a:''},
+  {t:'Мало хотеть успеха — пахай так, чтобы успех тебя заметил.',a:''},
+  {t:'Свободный вечер — не награда, а ещё одно окно возможностей.',a:''},
+  {t:'Даже самый длинный день заканчивается. Доделай главное — и будь горд собой.',a:''},
+  {t:'Повторение — мать учения, а регулярность — отец мастерства.',a:''},
+  {t:'Пока другие отдыхают, ты приобретаешь. Потом они будут спрашивать, как ты это сделал.',a:''},
+  {t:'Не откладывай на завтра то, что сделает тебя сильнее сегодня.',a:''},
+  {t:'Работа, сделанная вовремя, — это свобода вечером.',a:''},
+  {t:'Успех — это привычка. Тренируй её каждый день.',a:''},
+  {t:'Пахарь не ждёт настроения — он создаёт его работой.',a:''},
+  {t:'Победи себя один раз вечером — и утром победишь весь день.',a:''},
+  {t:'Каждая решённая задача — кирпич в твоём будущем.',a:''},
+  {t:'Ты не устал. Ты только разогрелся.',a:''},
+  {t:'Дисциплина сегодня — это свобода завтра.',a:''},
+  {t:'Сделанное сегодня — уже завтрашний успех.',a:''},
+  {t:'Отдохни пятнадцать минут — и сделай ещё один шаг вперёд.',a:''},
+  {t:'Трудно? Значит, ты растёшь. Легко было бы у всех.',a:''}
+];
+let __quoteShift={before:0,after:0};
+function quoteBannerHTML(date,kind){
+  const arr=kind==='after'?QUOTES_AFTER:QUOTES_BEFORE;
+  let seed=0;const s=String(date)+'-'+kind;
+  for(let i=0;i<s.length;i++)seed=(seed*31+s.charCodeAt(i))>>>0;
+  const q=arr[(seed+(__quoteShift[kind]||0))%arr.length];
+  const title=kind==='after'?'ПОСЛЕ УРОКОВ · ПАХАТЬ ДАЛЬШЕ':'ЗАРЯД ПЕРЕД УРОКАМИ';
+  const hint=q.a?esc(q.a):'нажми — покажу ещё';
+  return '<div class="quote-banner '+(kind==='after'?'after':'')+'" data-action="quote-next" data-kind="'+kind+'" role="button" tabindex="0"><div class="quote-label">'+title+'</div><div class="quote-text">«'+esc(q.t)+'»</div><div class="quote-author">'+hint+'</div></div>';
+}
+"""
+
+EXTRA_CSS = """
+/* Нижняя навигация: восстановлена для телефона */
+.sidebar{display:none!important}
+.mobile-nav{position:fixed!important;z-index:20!important;display:grid!important;grid-template-columns:repeat(5,1fr)!important;left:0;right:0;top:auto!important;bottom:0;padding:7px 8px max(8px,env(safe-area-inset-bottom));background:rgba(250,251,248,.94);border-top:1px solid var(--line);backdrop-filter:blur(18px)}
+.mobile-nav .nav-btn{display:flex!important;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:12px;color:#7b8578;font-size:9px;font-weight:700;letter-spacing:.04em;background:transparent}
+.mobile-nav .nav-btn.active{background:#eef2e7;color:#5d6b52}
+.app-shell{padding-bottom:88px!important}
+.toast{bottom:88px!important}
+/* Мотивационные цитаты до и после уроков */
+.quote-banner{margin:10px 0;padding:13px 16px;border-radius:14px;background:linear-gradient(135deg,#f4f7ef,#eef3e6);border:1px solid #e3eada;cursor:pointer;user-select:none}
+.quote-banner:active{filter:brightness(.97)}
+.quote-banner.after{background:linear-gradient(135deg,#f7f4ea,#f1ecdd);border-color:#e9e2cd}
+.quote-label{font-size:8.5px;font-weight:800;letter-spacing:.14em;color:#8b9877}
+.quote-banner.after .quote-label{color:#a08d5f}
+.quote-text{margin-top:6px;font-size:13px;line-height:1.45;color:#3d463b;font-weight:600;font-style:italic}
+.quote-author{margin-top:5px;font-size:9px;color:#98a48e}
+"""
 
 EDITOR_PROMO = (
     '<div class="panel setting-card" style="margin-bottom:13px;background:linear-gradient(145deg,#f8faf6,#f1f4ee)">'
@@ -1758,6 +2012,33 @@ def main():
             ru.charon.dayline.MistralClient.analyze(MainActivity.this, webView, apiKey, model, imageBase64);
         }
 
+        @JavascriptInterface
+        public void listMistralModels(String apiKey) {
+            ru.charon.dayline.MistralClient.listModels(MainActivity.this, webView, apiKey);
+        }
+
+        @JavascriptInterface
+        public void saveMistralKey(String key) {
+            getSharedPreferences("dayline_ai", MODE_PRIVATE).edit()
+                    .putString("mistral_key", key == null ? "" : key).apply();
+        }
+
+        @JavascriptInterface
+        public String getMistralKey() {
+            return getSharedPreferences("dayline_ai", MODE_PRIVATE).getString("mistral_key", "");
+        }
+
+        @JavascriptInterface
+        public void saveMistralModel(String model) {
+            getSharedPreferences("dayline_ai", MODE_PRIVATE).edit()
+                    .putString("mistral_model", model == null ? "" : model).apply();
+        }
+
+        @JavascriptInterface
+        public String getMistralModel() {
+            return getSharedPreferences("dayline_ai", MODE_PRIVATE).getString("mistral_model", "");
+        }
+
         private void updateWidgetNow(Class<?> provider, int wid) {
             if (wid > 0) ru.charon.dayline.widgets.WidgetViews.update(MainActivity.this, provider, new int[]{wid});
             else ru.charon.dayline.widgets.WidgetViews.updateAll(MainActivity.this);
@@ -1786,15 +2067,15 @@ def main():
     # -- version bump ------------------------------------------------------
     gradle_path = PROJECT / "app/build.gradle.kts"
     gradle = gradle_path.read_text(encoding="utf-8")
-    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 3", "versionCode")
-    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.3.0"', "versionName")
+    gradle = replace_once(gradle, "versionCode = 2", "versionCode = 5", "versionCode")
+    gradle = replace_once(gradle, 'versionName = "1.1.0"', 'versionName = "1.4.0"', "versionName")
     gradle_path.write_text(gradle, encoding="utf-8")
 
     # -- Web UI ------------------------------------------------------------
     html_path = ASSETS / "index.html"
     html = html_path.read_text(encoding="utf-8")
 
-    html = replace_once(html, "</head>", EDITOR_CSS + "\n</head>", "index.html css")
+    html = replace_once(html, "</head>", "<style>" + EDITOR_CSS + EXTRA_CSS + "\n</style>\n</head>", "index.html css")
 
     js_block = (
         EDITOR_JS
@@ -1806,7 +2087,7 @@ def main():
         .replace("__WE_ROLE_STYLE_JSON__", json.dumps(
             {f"{t}.{r}": s for t, roles in ROLE_STYLE.items() for r, s in roles.items()}, ensure_ascii=False))
     )
-    html = replace_once(html, "function render(){", widget_editor_view_fn() + js_block + "\nfunction render(){",
+    html = replace_once(html, "function render(){", widget_editor_view_fn() + js_block + QUOTES_JS + "\nfunction render(){",
                         "index.html js injection")
 
     old_render = ("root.innerHTML=activeView==='notes'?notesView():activeView==='widgets'?widgetsView():"
@@ -1819,6 +2100,12 @@ def main():
                   "if(activeView==='compact-editor')compactPreviewUpdate();"
                   "if(activeView==='widget-editor')weAfterRender();}")
     html = replace_once(html, old_render, new_render, "index.html render chain")
+
+    # Мотивационные цитаты до и после списка уроков
+    old_list = 'return `<section class="panel schedule-list">${html}</section>`;'
+    new_list = ("return quoteBannerHTML(date,'before')+`<section class=\"panel schedule-list\">${html}</section>`"
+                "+quoteBannerHTML(date,'after');")
+    html = replace_once(html, old_list, new_list, "index.html schedule quotes")
 
     # Entry point: widgets view
     old_widgets_head = '<div class="section-head" style="margin-top:3px"><h2 class="section-title">Доступные виджеты</h2>'
